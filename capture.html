@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DEX Capture Helper</title>
+  <style>
+    :root{
+      --bg:#0b1220;
+      --card:#101a2e;
+      --text:#e5e7eb;
+      --muted:#94a3b8;
+      --line:#334155;
+      --accent:#38bdf8;
+      --ok:#34d399;
+      --danger:#fb7185;
+      --btn:#13203b;
+      --shadow:0 14px 40px rgba(0,0,0,.30);
+      --radius:14px;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family:Arial,sans-serif;
+      background:linear-gradient(180deg,#07111f,var(--bg));
+      color:var(--text);
+    }
+    .wrap{max-width:1400px; margin:18px auto; padding:0 14px;}
+    .card{
+      background:rgba(16,26,46,.96);
+      border:1px solid var(--line);
+      border-radius:var(--radius);
+      box-shadow:var(--shadow);
+      overflow:hidden;
+    }
+    .head{
+      display:flex; align-items:center; justify-content:space-between; gap:12px;
+      padding:14px 16px; border-bottom:1px solid var(--line);
+      background:rgba(255,255,255,.03);
+    }
+    .title{font-size:20px; font-weight:800; letter-spacing:.2px;}
+    .sub{font-size:12px; color:var(--muted); margin-top:4px}
+    .meta{display:flex; gap:8px; flex-wrap:wrap; padding:10px 16px 0}
+    .pill{
+      font-size:12px; color:var(--muted); border:1px solid var(--line);
+      border-radius:999px; padding:6px 10px; background:rgba(255,255,255,.03);
+    }
+    .body{padding:14px 16px 16px}
+    .stage{
+      border:1px solid var(--line); border-radius:12px; background:#0a1426;
+      min-height:420px; display:flex; align-items:center; justify-content:center;
+      overflow:auto; padding:10px;
+    }
+    #capCanvas{
+      display:block; max-width:100%; height:auto; cursor:crosshair; border-radius:8px;
+      background:
+        linear-gradient(45deg, rgba(148,163,184,.08) 25%, transparent 25%, transparent 75%, rgba(148,163,184,.08) 75%),
+        linear-gradient(45deg, rgba(148,163,184,.08) 25%, transparent 25%, transparent 75%, rgba(148,163,184,.08) 75%);
+      background-position:0 0,10px 10px;
+      background-size:20px 20px;
+    }
+    .preview{
+      margin-top:12px; display:grid; grid-template-columns:84px 1fr; gap:10px; align-items:center;
+      border:1px dashed rgba(148,163,184,.35); border-radius:12px; padding:10px;
+    }
+    .previewLabel{font-size:12px; color:var(--muted); font-weight:700}
+    #previewImg{
+      display:block; width:100%; max-height:220px; object-fit:contain;
+      border:1px solid var(--line); border-radius:10px; background:#0a1426;
+    }
+    .actions{
+      margin-top:14px; display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;
+    }
+    button{
+      height:38px; padding:0 14px; border:1px solid var(--line); border-radius:10px;
+      background:var(--btn); color:var(--text); cursor:pointer; font-weight:700;
+    }
+    button:hover{border-color:rgba(56,189,248,.45)}
+    .primary{background:rgba(56,189,248,.14); border-color:rgba(56,189,248,.55)}
+    .ok{background:rgba(52,211,153,.14); border-color:rgba(52,211,153,.55)}
+    .danger{background:rgba(251,113,133,.14); border-color:rgba(251,113,133,.55)}
+    button:disabled{opacity:.5; cursor:not-allowed}
+    .msg{margin-top:10px; font-size:13px; color:var(--muted); min-height:18px}
+    @media (max-width:900px){
+      .preview{grid-template-columns:1fr}
+      .actions{justify-content:stretch}
+      button{width:100%}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">
+        <div>
+          <div class="title">DEX Capture Helper</div>
+          <div class="sub">Pilih Screen / Window / Tab dari browser, lalu seret area yang ingin dipotong.</div>
+        </div>
+      </div>
+
+      <div class="meta">
+        <div class="pill" id="pillTarget">Target: -</div>
+        <div class="pill" id="pillProject">Project: -</div>
+        <div class="pill" id="pillArea">Area: -</div>
+      </div>
+
+      <div class="body">
+        <div class="stage">
+          <canvas id="capCanvas"></canvas>
+        </div>
+
+        <div class="preview">
+          <div class="previewLabel">Preview</div>
+          <img id="previewImg" alt="Preview capture">
+        </div>
+
+        <div class="actions">
+          <button id="btnCancel" class="danger" type="button">Batal</button>
+          <button id="btnCapture" class="primary" type="button">Pilih Screen / Window / Tab</button>
+          <button id="btnSend" class="ok" type="button" disabled>Kirim ke App</button>
+        </div>
+
+        <div class="msg" id="msg">Popup ini harus dibuka dari aplikasi utama agar hasil capture bisa dikirim balik.</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+'use strict';
+
+const qs = new URLSearchParams(location.search);
+const STATE = {
+  session: String(qs.get('session') || ''),
+  lineNo: Number(qs.get('lineNo') || 0) || 0,
+  keyDtl: String(qs.get('keyDtl') || ''),
+  projectKey: String(qs.get('projectKey') || ''),
+  projectLabel: String(qs.get('projectLabel') || ''),
+  appOrigin: String(qs.get('appOrigin') || ''),
+  stream: null,
+  frameCanvas: null,
+  selecting: false,
+  sx: 0, sy: 0, ex: 0, ey: 0,
+  scale: 1,
+  dataUrl: ''
+};
+
+const $ = id => document.getElementById(id);
+
+function setMsg(txt){ $('msg').textContent = String(txt || ''); }
+function setAreaText(txt){ $('pillArea').textContent = 'Area: ' + (txt || '-'); }
+
+function stopStream(){
+  try{
+    if(STATE.stream){
+      STATE.stream.getTracks().forEach(t=>{ try{ t.stop(); }catch(_){} });
+    }
+  }catch(_){}
+  STATE.stream = null;
+}
+
+function sendToOpener(type, extra){
+  if(!window.opener || window.opener.closed) return;
+  const payload = Object.assign({
+    app: 'DEX_CAPTURE_HELPER',
+    type: type,
+    session: STATE.session,
+    lineNo: STATE.lineNo,
+    keyDtl: STATE.keyDtl
+  }, extra || {});
+  try{
+    window.opener.postMessage(payload, STATE.appOrigin || '*');
+  }catch(_){}
+}
+
+function closeHelper(reason){
+  if(reason) sendToOpener('cancel', { reason: reason });
+  setTimeout(()=>{ try{ window.close(); }catch(_){} }, 60);
+}
+
+function pointerPoint(ev){
+  const cv = $('capCanvas');
+  const rect = cv.getBoundingClientRect();
+  const sx = cv.width / Math.max(rect.width, 1);
+  const sy = cv.height / Math.max(rect.height, 1);
+  let x = (ev.clientX - rect.left) * sx;
+  let y = (ev.clientY - rect.top) * sy;
+  x = Math.max(0, Math.min(cv.width, x));
+  y = Math.max(0, Math.min(cv.height, y));
+  return { x, y };
+}
+
+function getSelectionRect(){
+  const cv = $('capCanvas');
+  if(!cv || !STATE.frameCanvas) return null;
+
+  const x1 = Math.max(0, Math.min(STATE.sx, STATE.ex));
+  const y1 = Math.max(0, Math.min(STATE.sy, STATE.ey));
+  const x2 = Math.min(cv.width, Math.max(STATE.sx, STATE.ex));
+  const y2 = Math.min(cv.height, Math.max(STATE.sy, STATE.ey));
+
+  const w = Math.round(x2 - x1);
+  const h = Math.round(y2 - y1);
+  if(w < 8 || h < 8) return null;
+
+  return { x: Math.round(x1), y: Math.round(y1), w, h };
+}
+
+function renderCanvas(){
+  const cv = $('capCanvas');
+  const ctx = cv.getContext('2d');
+  const frame = STATE.frameCanvas;
+
+  if(!frame){
+    cv.width = 0;
+    cv.height = 0;
+    return;
+  }
+
+  const maxW = Math.min(1320, Math.max(420, window.innerWidth - 120));
+  const maxH = Math.min(760, Math.max(320, window.innerHeight - 330));
+  const scale = Math.min(maxW / frame.width, maxH / frame.height, 1);
+
+  STATE.scale = scale > 0 ? scale : 1;
+  cv.width = Math.max(1, Math.round(frame.width * STATE.scale));
+  cv.height = Math.max(1, Math.round(frame.height * STATE.scale));
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(frame, 0, 0, cv.width, cv.height);
+
+  const rect = getSelectionRect();
+  if(!rect) return;
+
+  ctx.fillStyle = 'rgba(0,0,0,.38)';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  const srcX = Math.max(0, Math.round(rect.x / STATE.scale));
+  const srcY = Math.max(0, Math.round(rect.y / STATE.scale));
+  const srcW = Math.max(1, Math.min(frame.width - srcX, Math.round(rect.w / STATE.scale)));
+  const srcH = Math.max(1, Math.min(frame.height - srcY, Math.round(rect.h / STATE.scale)));
+
+  ctx.drawImage(frame, srcX, srcY, srcW, srcH, rect.x, rect.y, rect.w, rect.h);
+  ctx.fillStyle = 'rgba(56,189,248,.12)';
+  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(0, rect.w - 1), Math.max(0, rect.h - 1));
+}
+
+function buildCropDataUrl(){
+  const rect = getSelectionRect();
+  const frame = STATE.frameCanvas;
+  if(!rect || !frame || !STATE.scale) return '';
+
+  const sx = Math.max(0, Math.round(rect.x / STATE.scale));
+  const sy = Math.max(0, Math.round(rect.y / STATE.scale));
+  const sw = Math.max(1, Math.min(frame.width - sx, Math.round(rect.w / STATE.scale)));
+  const sh = Math.max(1, Math.min(frame.height - sy, Math.round(rect.h / STATE.scale)));
+
+  const out = document.createElement('canvas');
+  out.width = sw;
+  out.height = sh;
+  out.getContext('2d').drawImage(frame, sx, sy, sw, sh, 0, 0, sw, sh);
+  return out.toDataURL('image/png');
+}
+
+function updatePreview(){
+  const rect = getSelectionRect();
+  if(!rect){
+    STATE.dataUrl = '';
+    $('previewImg').removeAttribute('src');
+    setAreaText('-');
+    $('btnSend').disabled = true;
+    return;
+  }
+
+  const pxW = Math.max(1, Math.round(rect.w / STATE.scale));
+  const pxH = Math.max(1, Math.round(rect.h / STATE.scale));
+  setAreaText(pxW + ' x ' + pxH + ' px');
+
+  const dataUrl = buildCropDataUrl();
+  STATE.dataUrl = dataUrl || '';
+  if(dataUrl){
+    $('previewImg').src = dataUrl;
+    $('btnSend').disabled = false;
+  }else{
+    $('previewImg').removeAttribute('src');
+    $('btnSend').disabled = true;
+  }
+}
+
+async function captureScreen(){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+    setMsg('Browser ini tidak mendukung Screen Capture API.');
+    return;
+  }
+
+  stopStream();
+  $('btnSend').disabled = true;
+  $('previewImg').removeAttribute('src');
+  STATE.dataUrl = '';
+  setAreaText('-');
+  setMsg('Pilih Screen / Window / Tab dari dialog browser...');
+
+  try{
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    STATE.stream = stream;
+
+    const video = document.createElement('video');
+    video.playsInline = true;
+    video.muted = true;
+    video.srcObject = stream;
+
+    await new Promise((resolve, reject)=>{
+      const onMeta = ()=>{ cleanup(); resolve(); };
+      const onErr = ()=>{ cleanup(); reject(new Error('Video capture gagal.')); };
+      const cleanup = ()=>{
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
+      };
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('error', onErr);
+    });
+
+    await video.play();
+    await new Promise(r=>setTimeout(r, 250));
+
+    const vw = video.videoWidth || 0;
+    const vh = video.videoHeight || 0;
+    if(!vw || !vh) throw new Error('Ukuran tangkapan layar kosong.');
+
+    const frame = document.createElement('canvas');
+    frame.width = vw;
+    frame.height = vh;
+    frame.getContext('2d').drawImage(video, 0, 0, vw, vh);
+
+    STATE.frameCanvas = frame;
+    stopStream();
+
+    renderCanvas();
+    setMsg('Seret area yang ingin dipotong, lalu klik Kirim ke App.');
+  }catch(err){
+    stopStream();
+    STATE.frameCanvas = null;
+    renderCanvas();
+    setMsg('Capture gagal: ' + (err && err.message ? err.message : err));
+  }
+}
+
+function bindCanvas(){
+  const cv = $('capCanvas');
+
+  cv.addEventListener('pointerdown', (ev)=>{
+    if(!STATE.frameCanvas) return;
+    const p = pointerPoint(ev);
+    STATE.selecting = true;
+    STATE.sx = p.x; STATE.sy = p.y; STATE.ex = p.x; STATE.ey = p.y;
+    try{ cv.setPointerCapture(ev.pointerId); }catch(_){}
+    renderCanvas();
+  });
+
+  cv.addEventListener('pointermove', (ev)=>{
+    if(!STATE.frameCanvas || !STATE.selecting) return;
+    const p = pointerPoint(ev);
+    STATE.ex = p.x; STATE.ey = p.y;
+    renderCanvas();
+  });
+
+  const finish = (ev)=>{
+    if(!STATE.frameCanvas || !STATE.selecting) return;
+    const p = pointerPoint(ev);
+    STATE.ex = p.x; STATE.ey = p.y;
+    STATE.selecting = false;
+    renderCanvas();
+    updatePreview();
+  };
+
+  cv.addEventListener('pointerup', finish);
+  cv.addEventListener('pointercancel', ()=>{
+    STATE.selecting = false;
+    renderCanvas();
+    updatePreview();
+  });
+}
+
+function bindUi(){
+  $('pillTarget').textContent = 'Target: ' + (STATE.keyDtl || ('Line ' + STATE.lineNo) || '-');
+  $('pillProject').textContent = 'Project: ' + (STATE.projectLabel || STATE.projectKey || '-');
+
+  $('btnCapture').addEventListener('click', captureScreen);
+  $('btnSend').addEventListener('click', ()=>{
+    if(!STATE.dataUrl){
+      setMsg('Belum ada area terpilih.');
+      return;
+    }
+    sendToOpener('complete', { dataUrl: STATE.dataUrl });
+    setMsg('Capture dikirim ke aplikasi utama. Popup akan ditutup...');
+    setTimeout(()=>{ try{ window.close(); }catch(_){} }, 120);
+  });
+  $('btnCancel').addEventListener('click', ()=> closeHelper('cancelled'));
+
+  window.addEventListener('beforeunload', ()=> stopStream());
+  window.addEventListener('resize', ()=>{
+    if(STATE.frameCanvas){
+      renderCanvas();
+      updatePreview();
+    }
+  });
+}
+
+function init(){
+  bindCanvas();
+  bindUi();
+
+  if(!STATE.session){
+    setMsg('Session tidak ditemukan. Buka helper ini dari aplikasi utama.');
+  }else if(!window.opener || window.opener.closed){
+    setMsg('Aplikasi utama tidak terdeteksi. Buka helper ini langsung dari tombol camera di aplikasi.');
+  }else{
+    setMsg('Klik "Pilih Screen / Window / Tab", lalu pilih layar yang ingin di-capture.');
+  }
+}
+
+window.addEventListener('load', init);
+</script>
+</body>
+</html>
