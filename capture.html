@@ -117,6 +117,7 @@
         <div class="actions">
           <button id="btnCancel" class="danger" type="button">Batal</button>
           <button id="btnCapture" class="primary" type="button">Pilih Screen / Window / Tab</button>
+          <button id="btnRetake" type="button" disabled>Retake</button>
           <button id="btnSend" class="ok" type="button" disabled>Kirim ke App</button>
         </div>
 
@@ -148,6 +149,10 @@ const $ = id => document.getElementById(id);
 
 function setMsg(txt){ $('msg').textContent = String(txt || ''); }
 function setAreaText(txt){ $('pillArea').textContent = 'Area: ' + (txt || '-'); }
+
+function setRetakeEnabled(on){
+  $('btnRetake').disabled = !on;
+}
 
 function stopStream(){
   try{
@@ -270,6 +275,7 @@ function updatePreview(){
     $('previewImg').removeAttribute('src');
     setAreaText('-');
     $('btnSend').disabled = true;
+    setRetakeEnabled(!!STATE.frameCanvas);
     return;
   }
 
@@ -282,9 +288,11 @@ function updatePreview(){
   if(dataUrl){
     $('previewImg').src = dataUrl;
     $('btnSend').disabled = false;
+    setRetakeEnabled(true);
   }else{
     $('previewImg').removeAttribute('src');
     $('btnSend').disabled = true;
+    setRetakeEnabled(!!STATE.frameCanvas);
   }
 }
 
@@ -296,6 +304,7 @@ async function captureScreen(){
 
   stopStream();
   $('btnSend').disabled = true;
+  setRetakeEnabled(false);
   $('previewImg').removeAttribute('src');
   STATE.dataUrl = '';
   setAreaText('-');
@@ -337,10 +346,12 @@ async function captureScreen(){
     stopStream();
 
     renderCanvas();
+    setRetakeEnabled(true);
     setMsg('Seret area yang ingin dipotong, lalu klik Kirim ke App.');
   }catch(err){
     stopStream();
     STATE.frameCanvas = null;
+    setRetakeEnabled(false);
     renderCanvas();
     setMsg('Capture gagal: ' + (err && err.message ? err.message : err));
   }
@@ -387,6 +398,7 @@ function bindUi(){
   $('pillProject').textContent = 'Project: ' + (STATE.projectLabel || STATE.projectKey || '-');
 
   $('btnCapture').addEventListener('click', captureScreen);
+  $('btnRetake').addEventListener('click', captureScreen);
   $('btnSend').addEventListener('click', ()=>{
     if(!STATE.dataUrl){
       setMsg('Belum ada area terpilih.');
@@ -394,7 +406,7 @@ function bindUi(){
     }
     sendToOpener('complete', { dataUrl: STATE.dataUrl });
     setMsg('Capture dikirim ke aplikasi utama. Popup akan ditutup...');
-    setTimeout(()=>{ try{ window.close(); }catch(_){} }, 120);
+    setTimeout(()=>{ try{ window.close(); }catch(_){} }, 220);
   });
   $('btnCancel').addEventListener('click', ()=> closeHelper('cancelled'));
 
@@ -410,6 +422,7 @@ function bindUi(){
 function init(){
   bindCanvas();
   bindUi();
+  setRetakeEnabled(false);
 
   if(!STATE.session){
     setMsg('Session tidak ditemukan. Buka helper ini dari aplikasi utama.');
