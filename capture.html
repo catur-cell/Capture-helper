@@ -170,7 +170,8 @@ function sendToOpener(type, extra){
     type: type,
     session: STATE.session,
     lineNo: STATE.lineNo,
-    keyDtl: STATE.keyDtl
+    keyDtl: STATE.keyDtl,
+    projectKey: STATE.projectKey
   }, extra || {});
   try{
     window.opener.postMessage(payload, STATE.appOrigin || '*');
